@@ -7,6 +7,9 @@
  "standard": "Yes",
  "roles": [
   {
+   "role": "WhatsApp User"
+  },
+  {
    "role": "System Manager"
   }
  ]

@@ -18,6 +18,9 @@
  "links": [],
  "roles": [
   {
+   "role": "WhatsApp User"
+  },
+  {
    "role": "System Manager"
   }
  ],

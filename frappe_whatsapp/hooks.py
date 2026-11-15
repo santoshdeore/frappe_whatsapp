@@ -219,3 +219,23 @@ doc_events = {
         "on_update_after_submit": "frappe_whatsapp.utils.run_server_script_for_doc_event"
     }
 }
+
+
+# Central WhatsApp Inbox role and permissions
+before_install = [
+    "frappe_whatsapp.frappe_whatsapp.permissions.setup_whatsapp_role"
+]
+
+before_migrate = [
+    "frappe_whatsapp.frappe_whatsapp.permissions.setup_whatsapp_role"
+]
+
+after_install = [
+    "frappe_whatsapp.frappe_whatsapp.permissions.setup_whatsapp_access",
+    "frappe_whatsapp.frappe_whatsapp.sidebar.setup_whatsapp_sidebar_shortcuts",
+]
+
+after_migrate = [
+    "frappe_whatsapp.frappe_whatsapp.permissions.setup_whatsapp_access",
+    "frappe_whatsapp.frappe_whatsapp.sidebar.setup_whatsapp_sidebar_shortcuts",
+]

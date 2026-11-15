@@ -1,0 +1,17 @@
+{
+ "doctype": "Dock",
+ "name": "frappe_whatsapp",
+ "app": "frappe_whatsapp",
+ "standard": 1,
+ "mount_on": "erpnext",
+ "items": [
+  {
+   "link_type": "Workspace",
+   "link_to": "WhatsApp",
+   "icon": "message-circle",
+   "title": "WhatsApp",
+   "added": 1,
+   "hidden": 0
+  }
+ ]
+}
