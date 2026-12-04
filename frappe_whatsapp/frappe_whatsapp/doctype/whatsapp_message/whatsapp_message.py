@@ -58,7 +58,10 @@ class WhatsAppMessage(Document):
         # since message_type is read_only and cannot be set from the UI.
         if self.template:
             self.message_type = "Template"
-        self.send_outgoing()
+        # Central Inbox sends only after the message is persisted.
+        if not self.flags.get("inbox_deferred_send"):
+            self.send_outgoing()
+
         self.create_whatsapp_profile()
 
     def send_outgoing(self):
@@ -189,6 +192,11 @@ class WhatsAppMessage(Document):
                 self.notify(data)
                 self.status = "Success"
             except Exception as e:
+                # Central Inbox preserves the outcome classified by notify().
+                # Normal WhatsApp sends retain the existing Failed behavior.
+                if self.flags.get("inbox_deferred_send"):
+                    raise
+
                 self.status = "Failed"
                 frappe.throw(f"Failed to send message {str(e)}")
         elif not self.message_id:
@@ -207,6 +215,70 @@ class WhatsAppMessage(Document):
                 "components": [],
             },
         }
+
+        # Inbox-only runtime parameters. Existing Voucher/template flow remains unchanged.
+        inbox_params = self.flags.get("inbox_template_params")
+        if inbox_params:
+            components = []
+            body_values = inbox_params.get("body_parameters") or []
+            body_parameters = [
+                {"type": "text", "text": str(value)}
+                for value in body_values
+            ]
+            if body_parameters:
+                components.append({"type": "body", "parameters": body_parameters})
+
+            header_type = template.header_type or ""
+            if header_type == "TEXT":
+                values = inbox_params.get("header_parameters") or []
+                if values:
+                    components.append({
+                        "type": "header",
+                        "parameters": [{"type": "text", "text": str(v)} for v in values],
+                    })
+            elif header_type in ("IMAGE", "DOCUMENT"):
+                if not self.attach:
+                    frappe.throw(_("Please attach the required template header media"))
+                url = self.attach if self.attach.startswith(("https://", "http://")) else (
+                    frappe.utils.get_url() + (self.attach if self.attach.startswith("/") else "/" + self.attach)
+                )
+                media_type = header_type.lower()
+                media = {"link": url}
+                if media_type == "document":
+                    media["filename"] = inbox_params.get("filename") or "document"
+                components.append({
+                    "type": "header",
+                    "parameters": [{"type": media_type, media_type: media}],
+                })
+
+            dynamic_values = inbox_params.get("dynamic_button_parameters") or {}
+            for index, button in enumerate(template.buttons or []):
+                if button.button_type == "Quick Reply":
+                    components.append({
+                        "type": "button",
+                        "sub_type": "quick_reply",
+                        "index": str(index),
+                        "parameters": [{"type": "payload", "payload": button.button_label or "reply"}],
+                    })
+                elif button.button_type == "Visit Website" and button.url_type == "Dynamic":
+                    value = dynamic_values.get(str(index))
+                    if not value:
+                        frappe.throw(_("A value is required for dynamic website button {0}").format(index + 1))
+                    components.append({
+                        "type": "button",
+                        "sub_type": "url",
+                        "index": str(index),
+                        "parameters": [{"type": "text", "text": str(value)}],
+                    })
+
+            data["template"]["components"] = components
+            self.template_parameters = json.dumps(body_values)
+            self.template_header_parameters = json.dumps(
+                inbox_params.get("header_parameters") or []
+            )
+            self.notify(data)
+            self.status = "Success"
+            return
 
         parameters = []
         template_parameters = []
@@ -339,7 +411,7 @@ class WhatsAppMessage(Document):
         self.notify(data)
 
     def notify(self, data):
-        """Notify."""
+        """Send WhatsApp message and classify Central Inbox outcomes."""
         whatsapp_account = frappe.get_doc(
             "WhatsApp Account",
             self.whatsapp_account,
@@ -350,26 +422,120 @@ class WhatsAppMessage(Document):
             "authorization": f"Bearer {token}",
             "content-type": "application/json",
         }
+
+        inbox_send = bool(self.flags.get("inbox_deferred_send"))
+        session = None
+
         try:
-            response = make_post_request(
-                f"{whatsapp_account.url}/{whatsapp_account.version}/{whatsapp_account.phone_id}/messages",
-                headers=headers,
-                data=json.dumps(data),
+            request_kwargs = {}
+
+            if inbox_send:
+                import requests
+                from requests.adapters import HTTPAdapter
+
+                # Disable automatic retries for non-idempotent Meta POST.
+                session = requests.Session()
+                adapter = HTTPAdapter(max_retries=0)
+                session.mount("https://", adapter)
+                session.mount("http://", adapter)
+
+                request_kwargs = {
+                    "session": session,
+                    "timeout": (5, 30),
+                }
+
+            try:
+                response = make_post_request(
+                    f"{whatsapp_account.url}/{whatsapp_account.version}/{whatsapp_account.phone_id}/messages",
+                    headers=headers,
+                    data=json.dumps(data),
+                    **request_kwargs,
+                )
+            finally:
+                if session is not None:
+                    session.close()
+
+            messages = response.get("messages") if isinstance(response, dict) else None
+            message_id = (
+                messages[0].get("id")
+                if messages and isinstance(messages[0], dict)
+                else None
             )
-            self.message_id = response["messages"][0]["id"]
+
+            if not message_id:
+                if inbox_send:
+                    self.flags.inbox_send_outcome = "UNKNOWN"
+                    self.status = "Unknown"
+                raise RuntimeError(
+                    "WhatsApp API response did not contain a message ID"
+                )
+
+            self.message_id = message_id
+
+            if inbox_send:
+                self.flags.inbox_send_outcome = "META_ACCEPTED"
 
         except Exception as e:
-            res = frappe.flags.integration_request.json().get("error", {})
-            error_message = res.get("Error", res.get("message"))
-            frappe.get_doc(
-                {
-                    "doctype": "WhatsApp Notification Log",
-                    "template": "Text Message",
-                    "meta_data": frappe.flags.integration_request.json(),
-                }
-            ).insert(ignore_permissions=True)
+            integration_request = getattr(
+                frappe.flags, "integration_request", None
+            )
 
-            frappe.throw(msg=error_message, title=res.get("error_user_title", "Error"))
+            response_obj = getattr(e, "response", None) or integration_request
+            payload = {}
+
+            if inbox_send and response_obj is not None:
+                try:
+                    payload = response_obj.json()
+                except Exception:
+                    payload = {}
+            elif integration_request is not None:
+                try:
+                    payload = integration_request.json()
+                except Exception:
+                    payload = {}
+
+            error = payload.get("error", {}) if isinstance(payload, dict) else {}
+
+            if inbox_send:
+                status_code = getattr(response_obj, "status_code", None)
+
+                # Only a structured Meta 4xx error is treated as a
+                # definitive rejection. All ambiguous outcomes stop as UNKNOWN.
+                definitive_rejection = (
+                    isinstance(status_code, int)
+                    and 400 <= status_code < 500
+                    and isinstance(error, dict)
+                    and isinstance(error.get("code"), int)
+                )
+
+                if definitive_rejection:
+                    self.flags.inbox_send_outcome = "FAILED"
+                    self.status = "Failed"
+                else:
+                    self.flags.inbox_send_outcome = "UNKNOWN"
+                    self.status = "Unknown"
+            else:
+                self.status = "Failed"
+
+            detail = (
+                error.get("message")
+                or error.get("Error")
+                or str(e)
+            )
+
+            try:
+                frappe.log_error(
+                    message=(
+                        f"WhatsApp API Error: {detail}\n"
+                        f"HTTP Status: {status_code if inbox_send else 'N/A'}"
+                    ),
+                    title="WhatsApp Send Failed",
+                )
+            except Exception:
+                pass
+
+            raise
+
 
     def format_number(self, number):
         """Format number."""
@@ -410,9 +576,20 @@ class WhatsAppMessage(Document):
                 return response.get("success")
 
         except Exception as e:
-            res = frappe.flags.integration_request.json().get("error", {})
-            error_message = res.get("Error", res.get("message"))
-            frappe.log_error("WhatsApp API Error", f"{error_message}\n{res}")
+            integration_request = getattr(
+                frappe.flags, "integration_request", None
+            )
+            try:
+                payload = integration_request.json() if integration_request else {}
+            except Exception:
+                payload = {}
+
+            error = payload.get("error", {}) if isinstance(payload, dict) else {}
+            detail = error.get("message") or error.get("Error") or str(e)
+            frappe.log_error(
+                message=f"WhatsApp API Error: {detail}",
+                title="WhatsApp Read Receipt Error",
+            )
 
 
 def on_doctype_update():

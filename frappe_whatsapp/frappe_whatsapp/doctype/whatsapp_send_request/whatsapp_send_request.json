@@ -1,0 +1,107 @@
+{
+ "doctype": "DocType",
+ "name": "WhatsApp Send Request",
+ "module": "Frappe Whatsapp",
+ "engine": "InnoDB",
+ "autoname": "field:request_key",
+ "allow_rename": 0,
+ "editable_grid": 0,
+ "field_order": [
+  "request_key",
+  "request_id",
+  "user",
+  "payload_hash",
+  "status",
+  "recipient_phone",
+  "template_name",
+  "meta_message_id",
+  "whatsapp_message",
+  "error_details"
+ ],
+ "fields": [
+  {
+   "fieldname": "request_key",
+   "label": "Request Key",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "request_id",
+   "label": "Request ID",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "user",
+   "label": "User",
+   "fieldtype": "Link",
+   "options": "User",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "payload_hash",
+   "label": "Payload Hash",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "label": "Status",
+   "fieldtype": "Select",
+   "options": "RESERVED\nPROCESSING\nMETA_ACCEPTED\nSENT\nFAILED\nUNKNOWN",
+   "default": "RESERVED",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "recipient_phone",
+   "label": "Recipient Phone",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "template_name",
+   "label": "Template",
+   "fieldtype": "Link",
+   "options": "WhatsApp Templates",
+   "read_only": 1
+  },
+  {
+   "fieldname": "meta_message_id",
+   "label": "Meta Message ID",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "whatsapp_message",
+   "label": "WhatsApp Message",
+   "fieldtype": "Link",
+   "options": "WhatsApp Message",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error_details",
+   "label": "Error Details",
+   "fieldtype": "Small Text",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}
